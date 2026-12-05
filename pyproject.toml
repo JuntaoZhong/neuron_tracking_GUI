@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neuron_tracking_gui"
+version = "0.2.0"
+description = "Browser GUI for merging and splitting longitudinal neuron tracks, one tetrode at a time"
+readme = "README.md"
+# 3.10+: older Pythons on shared servers produced broken entry-point shims (see neuronqual_hlab).
+requires-python = ">=3.10"
+# musclebeachtools is deliberately NOT a dependency: the GUI works from the cached features
+# inside a TrackingSession pickle, so no raw .npy files or lab packages are needed.
+dependencies = [
+    "numpy",
+    "fastapi",
+    "uvicorn",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[project.scripts]
+neurontrack = "neuron_tracking_gui.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["neuron_tracking_gui*"]
+
+[tool.setuptools.package-data]
+# Without this a non-editable install ships no web page (bug once hit by neuronqual_hlab).
+neuron_tracking_gui = ["gui/static/*"]

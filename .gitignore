@@ -1,0 +1,12 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+# data never lives in the repo
+*.pkl
+*.npz
+*_gui/
+!/neuron_tracking_gui/
+exports/

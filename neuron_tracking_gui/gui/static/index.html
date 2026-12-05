@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>neuron tracking</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="dot"></span>
+    <div>
+      <h1 id="animal">loading…</h1>
+      <div class="sub" id="bundle"></div>
+    </div>
+  </div>
+  <div class="modes" role="tablist">
+    <button class="mode" data-mode="merge" title="switch to merge mode: one track at a time with its likely partners (key M). To merge, use the merge button or Enter.">Merge mode <kbd>M</kbd></button>
+    <button class="mode" data-mode="inspect" title="switch to inspect mode: check every track on this tetrode; split / eject (key I)">Inspect mode <kbd>I</kbd></button>
+  </div>
+  <div class="progress" id="progress"></div>
+  <button class="tbtn" id="undoBtn" title="undo the last edit on this tetrode (Z)">undo <kbd>Z</kbd></button>
+  <button class="tbtn" id="exportBtn" title="save the curated session as write the curated session as &lt;session&gt;_&lt;time&gt;.pkl (plus JSON, CSV and a report) to the bundle's exports/ folderlt;sessionwrite the curated session as &lt;session&gt;_&lt;time&gt;.pkl (plus JSON, CSV and a report) to the bundle's exports/ foldergt;_write the curated session as &lt;session&gt;_&lt;time&gt;.pkl (plus JSON, CSV and a report) to the bundle's exports/ folderlt;timewrite the curated session as &lt;session&gt;_&lt;time&gt;.pkl (plus JSON, CSV and a report) to the bundle's exports/ foldergt;.pkl next to the original session .pkl (JSON, CSV and a report go to the bundle's exports/ folder)">export</button>
+</header>
+
+<nav class="rail" id="rail" aria-label="Tetrodes"></nav>
+
+<main id="main">
+  <!-- ───────────────────────────── MERGE MODE ───────────────────────────── -->
+  <section id="mergeView" class="view">
+    <div class="mergebody">
+      <div class="mainpreview">
+        <!-- the base track: title on the left, its buttons right-aligned -->
+        <div class="rowhead">
+          <div class="rowtitle" id="anchorTitle"></div>
+          <div class="rowbtns">
+            <button class="tbtn finish" id="doneBtn" title="this track has no more partners: mark it finished and go to the next one (F)">finish with track <kbd>F</kbd></button>
+            <button class="tbtn danger" id="junkBtn" title="not a usable neuron (noise / multi-unit). Nothing is deleted: the track is kept, marked junk in the export, and no longer proposed (J)">junk <kbd>J</kbd></button>
+            <select id="anchorPick" title="jump to any track on this tetrode, finished ones included (← / → step through the unreviewed ones)"></select>
+          </div>
+        </div>
+        <div class="rowsub" id="anchorSub"></div>
+        <div class="empty" id="mergeEmpty" hidden></div>
+
+        <!-- the candidate shown in full: same layout as the base row, so the buttons line up -->
+        <div id="candBlock">
+          <div class="rowhead">
+            <div class="rowtitle" id="previewTitle"></div>
+            <div class="rowbtns">
+              <button class="tbtn reject" id="notMatchBtn" title="these two are different neurons: don't suggest this pair again (R). Undo with Z.">reject match <kbd>R</kbd></button>
+              <button class="tbtn primary" id="mergeBtn">merge <kbd>Enter</kbd></button>
+            </div>
+          </div>
+          <div class="rowsub">
+            <span class="mono" id="previewMeta"></span>
+            <span class="legend"><i style="background:var(--accent)"></i>base <i style="background:#ffee00"></i>candidate
+              <i style="background:var(--urgent)"></i>both (unit conflicts)</span>
+            <label class="chk"><input type="checkbox" id="colorByBlock"> colour by block <kbd>B</kbd></label>
+          </div>
+          <canvas class="pres" id="mainPres" title="blocks: blue = base, yellow = candidate, red = both have a unit there"></canvas>
+          <div class="conflict" id="conflict"></div>
+          <div class="panels" id="mergePanels"></div>
+        </div>
+      </div>
+
+      <div class="others" id="othersCol">
+        <div class="rowhead"><div class="eyebrow">other candidates <span class="dim">— click one, or press its number, to show it in full</span></div></div>
+        <div id="others"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ──────────────────────────── INSPECT MODE ──────────────────────────── -->
+  <section id="inspectView" class="view" hidden>
+    <div class="toolbar">
+      <span class="eyebrow" id="inspectCount"></span>
+      <span class="spacer"></span>
+      <label class="chk">sort by
+        <select id="sortBy"><option value="warnings">most warnings</option><option value="units">most units</option></select></label>
+      <label class="chk"><input type="checkbox" id="showSingles" checked> show single-unit tracks</label>
+      <label class="chk"><input type="checkbox" id="hideFinished"> hide finished</label>
+    </div>
+    <div id="rows"></div>
+  </section>
+</main>
+
+<footer class="statusbar">
+  <span id="status">…</span>
+  <span class="spacer"></span>
+  <span class="hint" id="hints"></span>
+</footer>
+
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

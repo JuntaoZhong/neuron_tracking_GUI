@@ -1,0 +1,11 @@
+# conda provides only the interpreter; pip installs the package and its few dependencies.
+#   conda env create -f environment.yml
+#   conda activate neurontrack
+name: neurontrack
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - -e .
