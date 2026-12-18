@@ -148,7 +148,7 @@ def apply_to_session(session, tracks_json: str | Path | dict, drop_junk: bool = 
     original session for trusted tracks whose units didn't change, else False.
     session.finished_track_ids and session.junk_track_ids list the tracks by status (junk can
     instead be dropped with drop_junk=True; their units then become untracked).
-    Numeric track ids are kept; new ones get fresh ints.
+    Numeric track ids (all of them, in current bundles) are kept; any other id gets a fresh int.
     """
     data = tracks_json if isinstance(tracks_json, dict) else \
         json.loads(Path(tracks_json).read_text(encoding="utf-8"))

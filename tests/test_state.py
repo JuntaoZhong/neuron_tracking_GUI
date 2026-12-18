@@ -14,14 +14,14 @@ def test_merge_overlap_keeps_both_units(bundle_dir):
     r = st.apply("merge", keep="1", other="2")
     assert units_of(st, "1") == ["b000_c001", "b001_c001", "b002_c001", "b003_c001", "b004_c001", "b005_c001"]
     # the losing unit of shared block 3 is a new single-unit track, not lost
-    assert r["new_tracks"] == ["new1"] and units_of(st, "new1") == ["b003_c009"]
+    assert r["new_tracks"] == ["10"] and units_of(st, "10") == ["b003_c009"]
     assert "2" not in st.tracks
 
 
 def test_merge_resolve_other(bundle_dir):
     st = TetrodeState(Bundle(bundle_dir), 0)
     st.apply("merge", keep="1", other="2", resolve={3: "other"})
-    assert "b003_c009" in units_of(st, "1") and units_of(st, "new1") == ["b003_c001"]
+    assert "b003_c009" in units_of(st, "1") and units_of(st, "10") == ["b003_c001"]
 
 
 @pytest.mark.parametrize("op,args", [
@@ -100,25 +100,25 @@ def test_merge_that_adds_nothing_is_refused(bundle_dir):
     """The loop seen on RCC00042: a single unit that lost its block was proposed again,
     merged again, lost again, and came back under a new id every time."""
     st = TetrodeState(Bundle(bundle_dir), 0)
-    st.apply("merge", keep="1", other="2")                  # b003_c009 -> new1
+    st.apply("merge", keep="1", other="2")                  # b003_c009 -> 10
     before = json.dumps(st.tracks)
     with pytest.raises(OpError, match="changes nothing"):
-        st.apply("merge", keep="1", other="new1")
+        st.apply("merge", keep="1", other="10")
     with pytest.raises(OpError, match="changes nothing"):  # same thing, other direction
-        st.apply("merge", keep="new1", other="1", resolve={3: "other"})
+        st.apply("merge", keep="10", other="1", resolve={3: "other"})
     assert json.dumps(st.tracks) == before and len(st.live_entries()) == 1
     # choosing the single unit instead is a real swap and is allowed
-    r = st.apply("merge", keep="1", other="new1", resolve={3: "other"})
+    r = st.apply("merge", keep="1", other="10", resolve={3: "other"})
     assert "b003_c009" in units_of(st, "1") and units_of(st, r["new_tracks"][0]) == ["b003_c001"]
 
 
 def test_proposals_skip_merges_that_add_nothing(bundle_dir):
     from neuron_tracking_gui.scoring import propose_merges
     st = TetrodeState(Bundle(bundle_dir), 0)
-    st.apply("merge", keep="1", other="2")                  # b003_c009 -> new1
-    assert "new1" not in [c["track"] for c in propose_merges(st, "1", n=10)]
+    st.apply("merge", keep="1", other="2")                  # b003_c009 -> 10
+    assert "10" not in [c["track"] for c in propose_merges(st, "1", n=10)]
     # and from the single unit's side: track 1 already fills block 3 with a better unit
-    assert "1" not in [c["track"] for c in propose_merges(st, "new1", n=10)]
+    assert "1" not in [c["track"] for c in propose_merges(st, "10", n=10)]
     # a track that does add blocks still comes with its suggested resolution
     st2 = TetrodeState(Bundle(bundle_dir), 0)
     st2.undo()
@@ -177,9 +177,54 @@ def test_tracks_sharing_many_blocks_are_not_proposed(tmp_path):
     from conftest import make_bundle
     from neuron_tracking_gui.scoring import MAX_SHARED_BLOCKS, propose_merges
     units = [(b, 1, 0, 1) for b in range(4)] + [(b, 2, 0, 1) for b in range(1, 6)] + [(b, 3, 0, 1) for b in range(3, 6)]
-    tracks = [("A", [f"b{b:03d}_c001" for b in range(4)], "unreviewed"),
-              ("C", [f"b{b:03d}_c002" for b in range(1, 6)], "unreviewed"),     # shares blocks 1, 2, 3
-              ("D", [f"b{b:03d}_c003" for b in range(3, 6)], "unreviewed")]     # shares block 3
+    tracks = [("1", [f"b{b:03d}_c001" for b in range(4)], "unreviewed"),
+              ("3", [f"b{b:03d}_c002" for b in range(1, 6)], "unreviewed"),     # shares blocks 1, 2, 3
+              ("4", [f"b{b:03d}_c003" for b in range(3, 6)], "unreviewed")]     # shares block 3
     st = TetrodeState(Bundle(make_bundle(tmp_path, units, tracks)), 0)
     assert MAX_SHARED_BLOCKS == 2
-    assert [c["track"] for c in propose_merges(st, "A", n=10)] == ["D"]
+    assert [c["track"] for c in propose_merges(st, "1", n=10)] == ["4"]
+
+
+def test_new_track_ids_are_session_wide_and_stable(bundle_dir):
+    """A track made by an edit gets the next free integer id of the whole session (the id it
+    keeps in the exported .pkl), on any tetrode, and keeps it through restarts and undo."""
+    b = Bundle(bundle_dir)
+    t0, t2 = TetrodeState(b, 0), TetrodeState(b, 2)
+    assert t0.apply("split", track="1", at_block=2)["new_tracks"] == ["10"]
+    assert t2.apply("split", track="9", at_block=3)["new_tracks"] == ["11"]    # not 10 again
+    assert t0.apply("eject", track="10", unit="b003_c001")["new_tracks"] == ["12"]
+    t0.undo()                                                # 12 is gone; ids are never reused
+    assert t0.apply("eject", track="10", unit="b003_c001")["new_tracks"] == ["13"]
+
+    b2 = Bundle(bundle_dir)                                  # restart: same ids, new ones go on
+    r0, r2 = TetrodeState(b2, 0), TetrodeState(b2, 2)
+    assert r0.tracks == t0.tracks and r2.tracks == t2.tracks
+    assert r2.apply("eject", track="9", unit="b000_c003")["new_tracks"] == ["14"]
+
+
+def test_old_style_ids_are_migrated(bundle_dir):
+    """Bundles from before: edits made "new1", the importer made "orphan_..." / "7-tetrode3".
+    Opening one renames them to integers (journal + tracks.json), with a backup."""
+    tj = bundle_dir / "tracks.json"
+    data = json.loads(tj.read_text())
+    for t in data["tracks"]:
+        if t["id"] == "3":
+            t["id"] = "orphan_b000_c002"
+    tj.write_text(json.dumps(data))
+    rows = [{"id": 1, "op": "merge", "args": {"keep": "1", "other": "2"}, "result": {"track": "1", "removed": "2", "new_tracks": ["new1"]}},
+            {"id": 2, "op": "merge", "args": {"keep": "orphan_b000_c002", "other": "new1"}, "result": {"track": "orphan_b000_c002", "removed": "new1", "new_tracks": []}},
+            {"id": 3, "op": "set_status", "args": {"track": "orphan_b000_c002", "status": "finished"}, "result": {}}]
+    (bundle_dir / "journal" / "tetrode_00.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (bundle_dir / "journal" / "tetrode_02.jsonl").write_text(json.dumps(
+        {"id": 1, "op": "split", "args": {"track": "9", "at_block": 3}, "result": {"track": "9", "new_tracks": ["new1"]}}) + "\n")
+
+    b = Bundle(bundle_dir)
+    assert b.migrated_backup and (b.migrated_backup / "journal" / "tetrode_00.jsonl").exists()
+    assert {t.get("was"): t["id"] for t in b.initial_tracks if t.get("was")} == {"orphan_b000_c002": "10"}
+    t0, t2 = TetrodeState(b, 0), TetrodeState(b, 2)
+    assert not t0.replay_errors and not t2.replay_errors
+    assert t0.tracks["10"]["status"] == "finished" and "b003_c009" in t0.tracks["10"]["units"]
+    assert "11" not in t0.tracks and t2.tracks["12"]["units"] == ["b003_c003", "b004_c003", "b005_c003"]
+    assert all(tid.isdigit() for tid in [*t0.tracks, *t2.tracks])
+    assert t2.apply("eject", track="9", unit="b000_c003")["new_tracks"] == ["13"]
+    assert Bundle(bundle_dir).migrated_backup is None        # only once

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import shutil
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -35,8 +36,87 @@ class OpError(ValueError):
     """An edit that can't be applied (shown to the user; nothing is saved)."""
 
 
-# Track ids made by the GUI: "new8" is the 8th track created by an edit on that tetrode;
-# "7-tetrode3" (made by importer.py) is the part of imported track 7 that was on tetrode 3.
+# Track ids are the session's own integer track_ids (as strings). A track created by an edit
+# takes the next free id of the whole session, so the id shown in the GUI is the id it keeps
+# in the exported .pkl. The journal records each new id, and a replay reuses it.
+
+
+def _is_id(x) -> bool:
+    return str(x).isdigit()
+
+
+def _journal_lines(path: Path) -> List[str]:
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
+def _rename(x, mapping: Dict[str, str]):
+    """Replace every string value (not dict key) that is a key of *mapping*."""
+    if isinstance(x, str):
+        return mapping.get(x, x)
+    if isinstance(x, list):
+        return [_rename(v, mapping) for v in x]
+    if isinstance(x, dict):
+        return {k: _rename(v, mapping) for k, v in x.items()}
+    return x
+
+
+def migrate_ids(path: Path) -> Optional[Path]:
+    """Older bundles named tracks "new6" (made by an edit), "orphan_b020_c089" or "7-tetrode3"
+    (made at import). Give them integer ids, rewriting tracks.json and the journals; the old
+    files are first copied to backup_<time>/. Returns that folder, or None if nothing changed."""
+    tj = path / "tracks.json"
+    data = json.loads(tj.read_text(encoding="utf-8"))
+    meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
+    journals = sorted((path / "journal").glob("tetrode_*.jsonl"))
+    parsed = {}                                   # journal -> [entry dict, or the raw unreadable line]
+    for jp in journals:
+        rows = []
+        for line in _journal_lines(jp):
+            if line.strip():
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    rows.append(line)
+        parsed[jp] = rows
+    made = lambda e: e.get("result", {}).get("new_tracks", []) if isinstance(e, dict) else []
+    old_initial = [t for t in data["tracks"] if not _is_id(t["id"])]
+    old_made = any(not _is_id(i) for rows in parsed.values() for e in rows for i in made(e))
+    if not old_initial and not old_made:
+        return None
+
+    used = [int(t["id"]) for t in data["tracks"] if _is_id(t["id"])]
+    used += [int(i) for rows in parsed.values() for e in rows for i in made(e) if _is_id(i)]
+    nxt = max(used + [int(meta.get("next_track_id", 0)) - 1, -1]) + 1
+    initial_map = {}
+    for t in old_initial:
+        initial_map[t["id"]] = str(nxt)
+        t["was"], t["id"], nxt = t["id"], str(nxt), nxt + 1
+    new_rows = {}
+    for jp, rows in parsed.items():               # "new1" on tetrode 3 and on tetrode 5 differ
+        mapping = dict(initial_map)
+        out = []
+        for e in rows:
+            for i in made(e):
+                if not _is_id(i) and i not in mapping:
+                    mapping[i], nxt = str(nxt), nxt + 1
+            out.append(e if isinstance(e, str) else
+                       {**e, **{k: _rename(e[k], mapping) for k in ("args", "result") if k in e}})
+        new_rows[jp] = out
+
+    backup = path / f"backup_{_dt.datetime.now():%Y%m%d_%H%M%S}"
+    (backup / "journal").mkdir(parents=True)
+    shutil.copy2(tj, backup / "tracks.json")
+    for jp in journals:
+        shutil.copy2(jp, backup / "journal" / jp.name)
+
+    def write(p: Path, text: str):
+        part = p.with_name(p.name + ".part")
+        part.write_text(text, encoding="utf-8")
+        part.replace(p)
+    write(tj, json.dumps(data, indent=1))
+    for jp, rows in new_rows.items():
+        write(jp, "".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in rows))
+    return backup
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -49,6 +129,7 @@ class Bundle:
         if not (self.path / "tracks.json").exists():
             raise FileNotFoundError(f"{self.path} is not a bundle (no tracks.json). "
                                     f"Run: neurontrack import <session.pkl>")
+        self.migrated_backup = migrate_ids(self.path)        # old "new6"-style ids -> integers
         self.meta = json.loads((self.path / "meta.json").read_text(encoding="utf-8"))
         with np.load(self.path / "units.npz") as z:
             self.units = {k: z[k] for k in z.files}
@@ -58,6 +139,20 @@ class Bundle:
         self.tetrode_of: Dict[str, int] = dict(zip(self.keys, self.units["tetrode"].tolist()))
         self.initial_tracks = json.loads((self.path / "tracks.json").read_text(encoding="utf-8"))["tracks"]
         (self.path / "journal").mkdir(exist_ok=True)
+        # next free track id of the whole session (all tetrodes), for tracks made by edits
+        used = [int(t["id"]) for t in self.initial_tracks if _is_id(t["id"])]
+        for jp in (self.path / "journal").glob("tetrode_*.jsonl"):
+            for line in _journal_lines(jp):
+                try:
+                    used += [int(i) for i in json.loads(line).get("result", {}).get("new_tracks", [])
+                             if _is_id(i)]
+                except (json.JSONDecodeError, AttributeError):
+                    pass
+        self._next_id = max(used + [int(self.meta.get("next_track_id", 0)) - 1, -1]) + 1
+
+    def new_track_id(self) -> str:
+        tid, self._next_id = str(self._next_id), self._next_id + 1
+        return tid
 
     @property
     def tetrodes(self) -> List[int]:
@@ -235,7 +330,10 @@ class TetrodeState:
 
     def _new_track(self, units: List[str]) -> str:
         self._n_new += 1
-        tid = f"new{self._n_new}"
+        # replaying the journal: reuse the id this edit got when it was made
+        tid = self._replay_ids.pop(0) if self._replay_ids else self.bundle.new_track_id()
+        if tid in self.tracks:
+            raise OpError(f"track id {tid} is already used on tetrode {self.tetrode}")
         self.tracks[tid] = {"units": sorted(units, key=self.block), "status": "unreviewed", "trusted": False}
         return tid
 
@@ -248,6 +346,7 @@ class TetrodeState:
                 self.tracks[t["id"]] = {"units": sorted(us, key=self.block), "status": t["status"],
                                         "trusted": bool(t.get("trusted", False))}
         self._n_new = 0
+        self._replay_ids: List[str] = []
         self.not_match: set = set()          # frozenset({track_a, track_b}) pairs
 
     def live_entries(self) -> List[dict]:
@@ -258,10 +357,12 @@ class TetrodeState:
         self._initial()
         self.replay_errors = [m for m in self.replay_errors if m.startswith("skipped")]
         for e in self.live_entries():
+            self._replay_ids = list(e.get("result", {}).get("new_tracks", []))
             try:
                 OPS[e["op"]](self, **e["args"])
             except (OpError, KeyError) as exc:
                 self.replay_errors.append(f"edit #{e['id']} ({e['op']}) could not be replayed: {exc}")
+        self._replay_ids = []
         self.check()
 
     def check(self) -> None:

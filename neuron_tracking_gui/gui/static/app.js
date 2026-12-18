@@ -15,6 +15,7 @@ const S = {
   mode: localStorage.getItem('nt.mode') || 'merge',
   anchor: null, cands: [], sel: 0, choices: {}, colorByBlock: false,
   flags: null, focus: null, order: null, selUnit: null, busy: false,
+  found: [], pinned: new Set(),          // search results; tracks shown in Inspect even if filtered out
 };
 
 // ───────────────────────────────────────────────────────────── server calls
@@ -87,8 +88,8 @@ function renderProgress() {
 
 function renderHints() {
   $('#hints').innerHTML = S.mode === 'merge'
-    ? '<kbd>1</kbd>–<kbd>4</kbd> show candidate in full · <kbd>←</kbd><kbd>→</kbd> previous / next unreviewed base · <kbd>Enter</kbd> merge · <kbd>R</kbd> reject match · <kbd>F</kbd> finish with track · <kbd>J</kbd> junk · <kbd>B</kbd> colour · <kbd>Z</kbd> undo · <kbd>[</kbd><kbd>]</kbd> tetrode'
-    : '<kbd>↑</kbd><kbd>↓</kbd> track · <kbd>←</kbd><kbd>→</kbd> unit · <kbd>F</kbd> finish · <kbd>J</kbd> junk · <kbd>T</kbd> trust (press again to undo) · <kbd>M</kbd> find merges · <kbd>E</kbd> eject · <kbd>X</kbd> split · <kbd>Z</kbd> undo · <kbd>[</kbd><kbd>]</kbd> tetrode';
+    ? '<kbd>1</kbd>–<kbd>4</kbd> show candidate in full · <kbd>←</kbd><kbd>→</kbd> previous / next unreviewed base · <kbd>Enter</kbd> merge · <kbd>R</kbd> reject match · <kbd>F</kbd> finish with track · <kbd>J</kbd> junk · <kbd>B</kbd> colour · <kbd>Z</kbd> undo · <kbd>[</kbd><kbd>]</kbd> tetrode · <kbd>/</kbd> find track'
+    : '<kbd>↑</kbd><kbd>↓</kbd> track · <kbd>←</kbd><kbd>→</kbd> unit · <kbd>F</kbd> finish · <kbd>J</kbd> junk · <kbd>T</kbd> trust (press again to undo) · <kbd>M</kbd> find merges · <kbd>E</kbd> eject · <kbd>X</kbd> split · <kbd>Z</kbd> undo · <kbd>[</kbd><kbd>]</kbd> tetrode · <kbd>/</kbd> find track';
 }
 
 function setMode(m) {
@@ -334,7 +335,7 @@ function inspectOrder(resort) {
   const byUnits = $('#sortBy').value === 'units';
   if (resort || !S.order) {
     S.order = S.tracks
-      .filter((t) => (showS || t.units.length > 1) && !(hideF && t.status === 'finished'))
+      .filter((t) => S.pinned.has(t.id) || ((showS || t.units.length > 1) && !(hideF && t.status === 'finished')))
       // junk always last; then by the chosen key (most warnings, or most units), the other as tie-break
       .sort((x, y) => (x.status === 'junk') - (y.status === 'junk') || (byUnits
         ? y.units.length - x.units.length || warnN(y) - warnN(x)
@@ -342,6 +343,7 @@ function inspectOrder(resort) {
       .map((t) => t.id);
   } else {
     S.order = S.order.filter((id) => S.byId[id]);          // keep the order; drop tracks that are gone
+    for (const id of S.pinned) if (S.byId[id] && !S.order.includes(id)) S.order.unshift(id);
   }
 }
 
@@ -511,6 +513,60 @@ function inspectKey(e, k) {
   if (act && S.focus) return guarded(() => rowAction(S.focus, act));
 }
 
+// ═══════════════════════════════════════════════════════════ SEARCH
+// type one or more track ids (or unit keys); a single hit jumps straight to it, several give a list
+async function find(q) {
+  if (!q.trim()) return closeFind();
+  const r = await api(`/api/find?q=${encodeURIComponent(q)}`);
+  S.found = r.results;
+  const hits = r.results.flatMap((x) => x.hits);
+  if (r.results.length === 1 && hits.length === 1) { closeFind(); return jumpTo(hits[0]); }
+  renderFind();
+  const miss = r.results.filter((x) => !x.hits.length).map((x) => x.query);
+  status(`found ${hits.length} track${hits.length === 1 ? '' : 's'}${miss.length ? ` · not found: ${miss.join(', ')}` : ''}`, miss.length ? 'err' : 'ok');
+}
+
+function renderFind(active = null) {
+  $('#findRes').innerHTML = S.found.map((x) => (x.hits.length ? x.hits.map((h) => `
+    <button class="fhit ${h.id === active ? 'on' : ''}" data-id="${esc(h.id)}" data-t="${h.tetrode}">
+      <b>Track ${esc(h.id)}</b><span class="dim">tetrode ${h.tetrode} · ${h.n_units} unit${h.n_units === 1 ? '' : 's'}</span>
+      ${chip(h.status)}${trustChip(h)}
+      ${h.how ? `<em>${esc(h.how)}</em>` : ''}</button>`).join('')
+    : `<div class="fmiss"><b>${esc(x.query)}</b> not found in this session</div>`)).join('')
+    + '<div class="fnote dim">click a track to inspect it · <kbd>Esc</kbd> close</div>';
+  $('#findRes').hidden = false;
+}
+
+function closeFind() { $('#findRes').hidden = true; }
+
+async function jumpTo(h) {
+  S.pinned.add(h.id);
+  if (S.tet !== h.tetrode) await selectTetrode(h.tetrode);
+  if (S.mode !== 'inspect') await setMode('inspect');
+  else renderInspect();
+  setFocus(h.id, false);
+  const el = rowEl(h.id);
+  if (el) {
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    el.classList.remove('found'); void el.offsetWidth; el.classList.add('found');   // restart the flash
+  }
+  if (!$('#findRes').hidden) renderFind(h.id);
+  status(`Track ${h.id} · tetrode ${h.tetrode}${h.how ? ` (${h.how})` : ''}`, 'ok');
+}
+
+function wireFind() {
+  const inp = $('#findInput');
+  inp.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); guarded(() => find(inp.value)); }
+    if (e.key === 'Escape') { closeFind(); inp.blur(); }
+  };
+  $('#findRes').onclick = (e) => {
+    const b = e.target.closest('.fhit');
+    if (b) guarded(() => jumpTo(S.found.flatMap((x) => x.hits).find((h) => h.id === b.dataset.id)));
+  };
+  document.addEventListener('mousedown', (e) => { if (!e.target.closest('.search')) closeFind(); });
+}
+
 // ═══════════════════════════════════════════════════════════ wiring
 function wire() {
   document.querySelectorAll('.mode').forEach((b) => { b.onclick = () => guarded(() => setMode(b.dataset.mode)); });
@@ -528,6 +584,7 @@ function wire() {
   $('#anchorPick').onchange = (e) => guarded(async () => { if (e.target.value) { S.anchor = e.target.value; await loadProposals(); } });
   $('#colorByBlock').onchange = (e) => { S.colorByBlock = e.target.checked; renderMerge(); };
   wireInspect();
+  wireFind();
   window.addEventListener('resize', () => { if (S.mode === 'merge') renderMerge(); else renderInspect(); });
   document.addEventListener('keydown', onKey);
 }
@@ -544,6 +601,8 @@ function onKey(e) {
   const k = e.key;
   if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); guarded(undo); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k === '/') { e.preventDefault(); const i = $('#findInput'); i.focus(); i.select(); if (S.found.length) renderFind(); return; }
+  if (k === 'Escape' && !$('#findRes').hidden) return closeFind();
   const tets = S.meta.tetrodes.map((x) => x.tetrode), ti = tets.indexOf(S.tet);
   if (k === '[' && ti > 0) return guarded(() => selectTetrode(tets[ti - 1]));
   if (k === ']' && ti < tets.length - 1) return guarded(() => selectTetrode(tets[ti + 1]));

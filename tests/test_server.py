@@ -20,7 +20,7 @@ def test_full_flow(bundle_dir):
 
     r = c.post("/api/tetrode/0/op", json={"op": "merge", "args": {"keep": "1", "other": "2",
                                                                   "resolve": {"3": "keep"}}}).json()
-    assert r["result"]["new_tracks"] == ["new1"] and r["can_undo"]
+    assert r["result"]["new_tracks"] == ["10"] and r["can_undo"]
     bad = c.post("/api/tetrode/0/op", json={"op": "merge", "args": {"keep": "1", "other": "1"}})
     assert bad.status_code == 400 and "itself" in bad.json()["detail"]
 
@@ -44,3 +44,20 @@ def test_outlier_unit_is_flagged(bundle_dir):
     w = c.get("/api/tetrode/0/flags").json()["1"]["warnings"]
     outl = [x for x in w if x["kind"] == "outlier_units"]
     assert outl and outl[0]["units"] == ["b003_c009"]
+
+
+def test_find_tracks(bundle_dir):
+    c = TestClient(create_app(bundle_dir))
+    find = lambda q: {x["query"]: x["hits"] for x in c.get("/api/find", params={"q": q}).json()["results"]}
+
+    r = find("1, 2  999 B000_C001")                    # commas or spaces; unit keys in any case
+    assert [h["id"] for h in r["1"]] == ["1"] and r["1"][0]["tetrode"] == 0 and r["1"][0]["how"] == ""
+    assert [h["id"] for h in r["2"]] == ["2"]
+    assert r["999"] == []
+    assert r["B000_C001"][0]["id"] == "1" and "b000_c001" in r["B000_C001"][0]["how"]
+
+    # a track merged away is found through the units it was imported with
+    c.post("/api/tetrode/0/op", json={"op": "merge", "args": {"keep": "1", "other": "2",
+                                                              "resolve": {"3": "keep"}}})
+    hits = find("2")["2"]
+    assert hits and hits[0]["id"] == "1" and "imported as track 2" in hits[0]["how"]

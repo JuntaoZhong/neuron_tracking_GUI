@@ -1,7 +1,7 @@
 """
 neurontrack <session.pkl | bundle folder>     open the GUI (imports the pkl first if needed)
 neurontrack import <session.pkl> [--out DIR]  only convert the pkl into a bundle
-neurontrack export <bundle folder>            write the curated tracks to JSON / CSV
+neurontrack export <bundle folder>            write the curated session .pkl (+ JSON / CSV)
 """
 from __future__ import annotations
 

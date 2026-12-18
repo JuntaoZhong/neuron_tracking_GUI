@@ -20,9 +20,15 @@
     <button class="mode" data-mode="merge" title="switch to merge mode: one track at a time with its likely partners (key M). To merge, use the merge button or Enter.">Merge mode <kbd>M</kbd></button>
     <button class="mode" data-mode="inspect" title="switch to inspect mode: check every track on this tetrode; split / eject (key I)">Inspect mode <kbd>I</kbd></button>
   </div>
+  <div class="search">
+    <input id="findInput" type="text" autocomplete="off" spellcheck="false" placeholder="find track: 2330, 446 …"
+      title="find tracks by id on any tetrode (key /). Several at once: separate with commas or spaces. A unit key such as b008_c003 also works.">
+    <kbd class="slash">/</kbd>
+    <div class="findres" id="findRes" hidden></div>
+  </div>
   <div class="progress" id="progress"></div>
   <button class="tbtn" id="undoBtn" title="undo the last edit on this tetrode (Z)">undo <kbd>Z</kbd></button>
-  <button class="tbtn" id="exportBtn" title="save the curated session as write the curated session as &lt;session&gt;_&lt;time&gt;.pkl (plus JSON, CSV and a report) to the bundle's exports/ folderlt;sessionwrite the curated session as &lt;session&gt;_&lt;time&gt;.pkl (plus JSON, CSV and a report) to the bundle's exports/ foldergt;_write the curated session as &lt;session&gt;_&lt;time&gt;.pkl (plus JSON, CSV and a report) to the bundle's exports/ folderlt;timewrite the curated session as &lt;session&gt;_&lt;time&gt;.pkl (plus JSON, CSV and a report) to the bundle's exports/ foldergt;.pkl next to the original session .pkl (JSON, CSV and a report go to the bundle's exports/ folder)">export</button>
+  <button class="tbtn" id="exportBtn" title="save the curated session as &lt;session&gt;_&lt;time&gt;.pkl next to the original session .pkl (JSON, CSV and a report go to the bundle's exports/ folder)">export</button>
 </header>
 
 <nav class="rail" id="rail" aria-label="Tetrodes"></nav>

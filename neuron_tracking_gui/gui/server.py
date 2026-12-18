@@ -3,6 +3,7 @@ Local web server: FastAPI on 127.0.0.1, one browser page (static/), no build ste
 
 Endpoints (all JSON):
   GET  /api/meta                          animal, blocks, per-tetrode progress
+  GET  /api/find?q=2330,446               find tracks (or unit keys) on any tetrode
   GET  /api/tetrode/{t}/units             per-unit data for drawing (static; cache it)
   GET  /api/tetrode/{t}/tracks            current tracks on the tetrode
   GET  /api/tetrode/{t}/flags             inspect-mode warnings for every track
@@ -14,7 +15,9 @@ Endpoints (all JSON):
 from __future__ import annotations
 
 import math
+import re
 import threading
+from collections import Counter
 import webbrowser
 from pathlib import Path
 
@@ -86,6 +89,41 @@ def create_app(bundle_dir: str | Path) -> FastAPI:
                       "import_report": {k: (len(v) if isinstance(v, list) else v)
                                         for k, v in m["import_report"].items()},
                       "tetrodes": [st(t).summary() for t in bundle.tetrodes]})
+
+    @app.get("/api/find")
+    def find(q: str):
+        """Find tracks on any tetrode. *q* holds one or more ids ('2330, 446 27'): a track id,
+        or a unit key (b008_c003). A track id that no longer exists (merged or split in the GUI)
+        points to the tracks that now hold the units it was imported with."""
+        where, track_of_unit = {}, {}
+        for t in bundle.tetrodes:
+            s = st(t)
+            for tid, trk in s.tracks.items():
+                where[tid] = (t, trk)
+                for u in trk["units"]:
+                    track_of_unit[u] = tid
+        imported = {str(x["id"]): x["units"] for x in bundle.initial_tracks}
+
+        def hit(tid, how=""):
+            t, trk = where[tid]
+            return {"id": tid, "tetrode": t, "status": trk["status"], "trusted": trk["trusted"],
+                    "n_units": len(trk["units"]), "how": how}
+
+        results = []
+        for tok in dict.fromkeys(x for x in re.split(r"[\s,;]+", q.strip()) if x):
+            hits = [hit(tok)] if tok in where else []
+            # tracks the importer made: "27-tetrode3" (part of track 27 on another tetrode), orphan_b020_c089
+            hits += [hit(x["id"], f"was {x['was']} at import") for x in bundle.initial_tracks
+                     if x.get("was") and (x["was"] == tok or x["was"].startswith(tok + "-tetrode"))
+                     and x["id"] in where]
+            if tok.lower() in track_of_unit:
+                hits.append(hit(track_of_unit[tok.lower()], f"holds unit {tok.lower()}"))
+            if not hits and tok in imported:            # merged / split away since import
+                now = Counter(track_of_unit[u] for u in imported[tok] if u in track_of_unit)
+                hits = [hit(tid, f"holds {n} of the {len(imported[tok])} units imported as track {tok}")
+                        for tid, n in now.most_common()]
+            results.append({"query": tok, "hits": hits})
+        return reply({"results": results})
 
     @app.get("/api/tetrode/{t}/units")
     def units(t: int):

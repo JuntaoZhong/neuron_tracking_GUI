@@ -172,6 +172,10 @@ def import_session(pkl_path: str | Path, out_dir: str | Path | None = None,
     tet_of = dict(zip(keys, units["tetrode"].tolist()))
     report = {"orphans": [], "multi_tetrode_split": [], "unknown_units_dropped": 0}
     tracks, seen = [], set()
+    # tracks the importer has to create get the session's next free ids, as an export will keep
+    # them (the old-style name stays in "was": "7-tetrode3" = the part of track 7 on tetrode 3)
+    numeric = [int(x) for x in session.tracks if str(x).isdigit()]
+    next_id = max(numeric + [int(getattr(session, "_next_track_id", 0)) - 1, -1]) + 1
     for tid, t in sorted(session.tracks.items(), key=lambda kv: kv[0]):
         members = []
         for _, nid in t.entries:
@@ -192,18 +196,24 @@ def import_session(pkl_path: str | Path, out_dir: str | Path | None = None,
             by_tet.setdefault(tet_of[k], []).append(k)
         main_tet = max(by_tet, key=lambda tt: len(by_tet[tt]))
         for tet, ks in by_tet.items():
-            new_id = str(tid) if tet == main_tet else f"{tid}-tetrode{tet}"
-            if tet != main_tet:
-                report["multi_tetrode_split"].append({"track": str(tid), "moved": new_id, "n_units": len(ks)})
             main = tet == main_tet
+            extra = {}
+            if main:
+                new_id = str(tid)
+            else:
+                new_id, next_id = str(next_id), next_id + 1
+                extra = {"was": f"{tid}-tetrode{tet}"}
+                report["multi_tetrode_split"].append({"track": str(tid), "moved": new_id,
+                                                      "was": extra["was"], "n_units": len(ks)})
             # every track starts unreviewed: the linker's trust is kept, but a person still looks
             tracks.append({"id": new_id, "units": ks, "status": "unreviewed", "trusted": trusted and main,
-                           "trusted_ends": ends if main else [False, False]})
+                           "trusted_ends": ends if main else [False, False], **extra})
     for k in keys:
         if k not in seen:
             report["orphans"].append(k)
-            tracks.append({"id": f"orphan_{k}", "units": [k], "status": "unreviewed", "trusted": False,
-                           "trusted_ends": [False, False]})
+            tracks.append({"id": str(next_id), "units": [k], "status": "unreviewed", "trusted": False,
+                           "trusted_ends": [False, False], "was": f"orphan_{k}"})
+            next_id += 1
 
     # ---- write ----------------------------------------------------------------------------
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -222,6 +232,7 @@ def import_session(pkl_path: str | Path, out_dir: str | Path | None = None,
         "blocks": blocks,
         "n_units": len(keys),
         "n_tracks": len(tracks),
+        "next_track_id": next_id,             # new tracks made in the GUI are numbered from here
         "import_report": report,
     }
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")

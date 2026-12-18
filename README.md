@@ -110,6 +110,17 @@ If `neurontrack` is not found, use `python -m neuron_tracking_gui <path>` instea
    - **T** trusts the track, or takes the trust away (see below). Only Inspect mode can do this.
 4. Press **Z** to undo the last edit on this tetrode. You can undo as many times as you like.
 
+**Finding a track by id.** To check tracks your analysis flagged, type their ids in the
+**find track** box at the top (press `/` to jump there) and press Enter: `2330, 446, 221`.
+Commas or spaces both work, and a unit key such as `b008_c003` finds the track that holds that
+unit, and an import-time name such as `orphan_b020_c089` finds the track it became. One hit opens straight away; several give a list with each track's tetrode. Click one to
+open its tetrode in Inspect mode with that row on top, outlined. A track you searched for stays
+shown even if a filter (single-unit, hide finished) would hide it. If an id was merged or split
+away in the GUI, the list shows the tracks that now hold its units.
+
+The ids are the session's own `track_id`s, so they match an analysis only if it read the same
+`.pkl` the bundle was imported from (or an export of this bundle).
+
 **Status and trust.** Every track has two separate things:
 
 | | values | meaning |
@@ -184,7 +195,11 @@ In the curated session:
   every other track gets False.
 - `session.finished_track_ids` and `session.junk_track_ids` list the finished and junk tracks.
   Junk tracks are kept, so every unit is still in exactly one track.
-- Numeric track ids are kept; tracks made in the GUI get fresh integer ids.
+- Every track keeps the id the GUI shows. A track made by an edit (split, eject, or the unit
+  left over when a merge shares a block) gets the next free id of the whole session right away,
+  e.g. Track 2377, so you can note it down and find it in your analysis later. Bundles made
+  before this change had names like `new6`; opening one renames them once (your old
+  `tracks.json` and journals are copied to a `backup_<time>/` folder in the bundle first).
 
 Tested by loading the exported `.pkl` with the real `neuron_track_system` on RCC00042 and
 RCC00052: with no edits, every record, every cached pair and every track is identical to the
@@ -203,7 +218,7 @@ current state is the starting tracks plus every edit in the journal, replayed in
 
 | file | what it does |
 |---|---|
-| `importer.py` | Converts `.pkl` to a bundle. It reads the pickle without importing `neuron_track_system`, so later changes to that file can't break an old session. Units in no track and tracks that span two tetrodes are fixed here and listed in `meta.json`. |
+| `importer.py` | Converts `.pkl` to a bundle. It reads the pickle without importing `neuron_track_system`, so later changes to that file can't break an old session. Units in no track and tracks that span two tetrodes are fixed here (the new tracks get the session's next free ids) and listed in `meta.json`. |
 | `state.py` | `Bundle` (read-only data) and `TetrodeState` (tracks, journal, undo). The edits (`merge`, `split`, `eject`, `set_status`, `not_match`) are small functions registered with `@op`. |
 | `scoring.py` | Merge proposals (`propose_merges`), the shared-block suggestion (`suggest_resolve`), and the inspect-mode warnings (`track_flags`). |
 | `export.py` | JSON, CSV and validation report, plus `apply_to_session`. |
